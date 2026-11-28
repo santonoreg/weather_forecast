@@ -6,3 +6,11 @@ tools/.cache-eu/
 # Markdown notes are not kept in the repository (README.md is the GitHub front page)
 *.md
 !README.md
+
+# Backup / editor copies (they may hold secrets: never commit them)
+*.bak
+*.old
+*.orig
+*.save
+*.swp
+*~

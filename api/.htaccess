@@ -1,0 +1,5 @@
+# Backup and editor copies (config.php.bak, config.php~, .swp …) are not run by PHP, so Apache would serve them as plain text with
+# every secret inside: refuse them. Needs AllowOverride AuthConfig (see tools/apache-api.sh).
+<FilesMatch "(\.(bak|old|orig|save|swp|swo|tmp|dist|backup)|~)$">
+    Require all denied
+</FilesMatch>
