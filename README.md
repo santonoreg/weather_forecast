@@ -91,10 +91,11 @@ _The screenshots are regenerated with `node tools/screenshots.js` (headless Edge
 8. [Configuration](#configuration)
 9. [Project structure](#project-structure)
 10. [HTTP API](#http-api)
-11. [Data, privacy and external services](#data-privacy-and-external-services)
-12. [Limitations](#limitations)
-13. [Adding a language](#adding-a-language)
-14. [Troubleshooting](#troubleshooting)
+11. [REST API (Home Assistant)](#rest-api-home-assistant)
+12. [Data, privacy and external services](#data-privacy-and-external-services)
+13. [Limitations](#limitations)
+14. [Adding a language](#adding-a-language)
+15. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -515,7 +516,7 @@ Other users are created in the app (*Users* page) or with `php tools/add-user.ph
 
 ## Configuration
 
-Most settings are constants in the PHP files below. One optional file, `api/config.php` (copy it from `api/config.example.php`, git-ignored) — or, if you'd rather not keep it in a file, the `WEFO_GOOGLE_WEATHER_API_KEY` environment variable — holds your own Google Maps Platform API key; see [above](#optional-google-weathernext-3-and-the-wefo-vs-ai-comparison). Everything else needs no config file at all.
+Most settings are constants in the PHP files below. One optional file, `api/config.php` (copy it from `api/config.example.php`, git-ignored) — or, if you'd rather not keep it in a file, the `WEFO_GOOGLE_WEATHER_API_KEY` environment variable — holds your own Google Maps Platform API key; see [above](#optional-google-weathernext-3-and-the-wefo-vs-ai-comparison). The REST API reads two optional keys from the same file: `api_default_location` (the place used when a request names none: a name or `"lat,lon"`, empty = Athens; env `WEFO_API_DEFAULT_LOCATION`) and `api_rate_per_minute` (requests a minute per token, default 60; env `WEFO_API_RATE_PER_MINUTE`). Everything else needs no config file at all.
 
 | Where | Constant | Meaning |
 |---|---|---|
@@ -546,7 +547,12 @@ js/dso.js           DSO Explorer: tonight's targets, hour boxes, altitude charts
 sw.js               service worker: offline catalogue files and opened photos
 assets/             dso.json, sky_stars.json, sky_constellations.json (static catalogue data)
 api/db.php          SQLite connection (WAL), JSON helpers, HTTP client, error handling
-api/forecast.php    multi-model forecast aggregation + 30 min cache
+api/forecast.php    multi-model forecast aggregation + 30 min cache (the work is in api/forecast_lib.php)
+api/ensemble.php    ensemble probabilities (the work is in api/ensemble_lib.php)
+api/v1/index.php    REST API for Home Assistant: /health, /forecast, /forecast/summary (api/v1/.htaccess routes to it)
+api/weather_api_lib.php   daily figures, model agreement and the Greek spoken summary of the REST API
+api/api_tokens_lib.php    API tokens: creation, hashing, bearer check, rate limit, minimal log
+api/tokens.php      API token management (administrators)
 api/verify.php      model verification endpoint: serves the cache (stale-while-revalidate)
 api/verify_lib.php  the verification itself: ERA5 + METAR, lead times
 api/models.php      the catalogue of weather models (names, resolution, family) used everywhere
@@ -573,7 +579,7 @@ tools/screenshots.js     retakes the README screenshots with a headless browser
 data/               SQLite database (created automatically, git-ignored)
 ```
 
-Database tables (created automatically): `locations(id, name, name_el, lat, lon, kind, bortle, bortle_set, created_at)`, `cache(k, body, fetched_at)`, `history_daily(loc_id, d, tmax, tmin, tmean, prcp, wmax, gust, snow)` and `history_meta(loc_id, grid_lat, grid_lon, elevation, timezone, first_date, last_date, fetched_at)`. The history of one location takes roughly 2–3 MB.
+Database tables (created automatically): `locations(id, name, name_el, lat, lon, kind, bortle, bortle_set, created_at)`, `cache(k, body, fetched_at)`, `history_daily(loc_id, d, tmax, tmin, tmean, prcp, wmax, gust, snow)` and `history_meta(loc_id, grid_lat, grid_lon, elevation, timezone, first_date, last_date, fetched_at)` and `api_tokens` (see [REST API](#rest-api-home-assistant)). The history of one location takes roughly 2–3 MB.
 
 ## HTTP API
 
@@ -581,7 +587,8 @@ Database tables (created automatically): `locations(id, name, name_el, lat, lon,
 |---|---|
 | `GET api/locations.php` | `{cities, saved}`; `saved` = the logged-in user's own |
 | `GET/POST api/auth.php` | status; `{action:'login'\|'logout'\|'password', user, password, remember}` |
-| `GET api/logs.php?group=all\|login\|fail\|error\|job` | administrators only: activity log (logins, failed logins, errors, jobs) |
+| `GET api/logs.php?group=all\|login\|fail\|error\|job\|api` | administrators only: activity log (logins, failed logins, errors, jobs, REST API calls) |
+| `GET/POST api/tokens.php` | administrators only: REST API tokens; `{action:'create', name, expires}` (the token is returned once) \| `{action:'revoke', id}` |
 | `GET/POST/DELETE api/users.php` | administrators only: list, `{action:'create'\|'password'\|'role'}`, delete |
 | `GET/POST api/prefs.php` | the user's own settings kept on the server: `{prefs: {"wefo.disabled", "wefo.weighted", "wefo.bias", "wefo.oneVote"}}` (which models are switched off, weighting, bias correction, one vote per family) |
 | `GET/POST/DELETE api/cars.php` | the user's own cars `{name, kind p\|d\|h\|e, cons}` |
@@ -602,7 +609,120 @@ Database tables (created automatically): `locations(id, name, name_el, lat, lon,
 
 Errors are returned as `{"error": "message"}` with an HTTP 4xx/5xx status.
 
-> Every endpoint needs a logged-in user (see [Users and login](#users-and-login)); saved locations and cars are private to their owner.
+> Every endpoint needs a logged-in user (see [Users and login](#users-and-login)); saved locations and cars are private to their owner. The token-based API for Home Assistant is described in the next section.
+
+## REST API (Home Assistant)
+
+A small read-only API under `api/v1/` for Home Assistant (a `rest_command` behind an Assist intent, so you can ask "τι καιρό θα κάνει αύριο;") and other local clients. It uses **API tokens** (`Authorization: Bearer …`), not the login session.
+
+### Tokens
+
+An administrator issues tokens in **My account → API**: a name (e.g. "Home Assistant") and an optional expiry date (valid until the end of that day, Greek time). The list shows the name, the first characters of the token, when it was created and last used, the expiry and the state (active / revoked / expired), with a **Revoke** button.
+
+- A token is `wefo_` + 32 random bytes from `random_bytes()` in base64url (48 characters). It is **shown once**, when it is created. The database keeps only its SHA-256 (`api_tokens.token_hash`) and its first 12 characters (`token_prefix`) so you can recognise it. Lookup is by hash and the hash is compared again with `hash_equals()` (constant time).
+- A token acts for the administrator who issued it. If that account is deleted or is no longer an administrator, the token answers **403**.
+- Unknown, revoked and expired tokens all get the same **401** `{"error": "Invalid or missing API token"}`, with `WWW-Authenticate: Bearer`.
+- **Rate limit:** 60 requests a minute per token (`api_rate_per_minute`), then **429** with `Retry-After`. More than 30 failed authentications from one IP in 15 minutes also gives 429.
+- **Logging:** one line per call in the activity log (group *REST API*): `token #3 GET /forecast/summary 200`. No IP, no query string, **never the token** (refused ones are logged as "rejected token"). Creating and revoking a token are logged with the administrator's name.
+- No CORS headers are sent: Home Assistant calls from its server, not from a browser. The session cookie is never read or set by `api/v1/`.
+- Table: `api_tokens(id, name, token_hash, token_prefix, created_by, created_at, last_used_at, expires_at, revoked_at)` (Unix times; `last_used_at` is written at most once a minute).
+
+### Endpoints
+
+| Endpoint | Auth | Answer |
+|---|---|---|
+| `GET /api/v1/health` | none | `{"status":"ok"}` |
+| `GET /api/v1/forecast?lat=&lon=&location=&days=` | token | `location {name, lat, lon, elevation, timezone}`, `days[]`, `generated`, `ensemble`, `ensemble_systems` |
+| `GET /api/v1/forecast/summary?location=&lat=&lon=&days=` | token | `summary` (Greek text for text-to-speech), `days[]` with the main numbers, `location`, `generated` |
+
+**Parameters**
+
+- `location`: a place name, Greek or English, accents and case ignored (up to 100 characters). It is looked up in the built-in Greek cities and the saved locations of the administrator who issued the token, then with the Open-Meteo geocoder (Greek places first). Not found: **404** `{"error":"Location not found"}`.
+- `lat` + `lon`: decimal degrees, always together. If given, they win over `location`, which then only names the place.
+- With neither, the default location is used: `api_default_location` in `api/config.php` (a name or `"lat,lon"`), otherwise Athens.
+- `days`: **1 to 7, default 1**. A value outside 1–7 or not a whole number is **rejected with 400** (`{"error":"Parameter days: a whole number from 1 to 7"}`), not clamped, so a wrong automation is noticed at once.
+- Other errors: 400 for bad parameters, 404 for an unknown endpoint, 405 for anything but GET, 502 when the weather data cannot be fetched.
+
+**`/forecast`, one entry of `days`:** `date`, `weekday` (Greek), `temperature {min_c, max_c, min_range_c, max_range_c}` (consensus value, then the lowest and highest model), `precipitation {probability_pct, probability_models_pct, probability_ensemble_pct, amount_mm, amount_range_mm}`, `wind {speed_kmh, gust_kmh, direction_deg, direction, direction_el, strong_wind_probability_pct, strong_gust_probability_pct}`, `conditions {code, label, models_pct}`, `agreement {level high|medium|low, condition_share_pct, temp_max_spread_c, temp_max_stddev_c, models}` and `models[]` (each model's `temp_min`, `temp_max`, `precip_mm`, `wind_kmh`, `gust_kmh`, `wind_dir_deg`, `conditions`). The numbers follow the [Methodology](#methodology): the day's rain chance is the blend of the model vote and the ensemble (rain ≥ 1 mm in the day), and the agreement level uses the same rules as the forecast table.
+
+**`/forecast/summary`:** a `summary` of at most about 400 characters, written to be read aloud: no emoji, symbols or brackets, units in words ("βαθμούς Κελσίου", "χιλιόμετρα την ώρα", "χιλιοστά"), rounded numbers (rain chance to 10 %, wind to 5 km/h). The first day gives conditions, temperature, rain, wind and whether the models agree; each further day gets one short sentence with its Greek day name ("Αύριο, βροχή, από 9 έως 15 βαθμούς. Δευτέρα, …"), and "αβέβαιη πρόγνωση" when the models disagree. With many days the details are dropped step by step to stay within the length. `days[]`: `date`, `weekday`, `conditions`, `conditions_el`, `temp_min_c`, `temp_max_c`, `rain_probability_pct`, `rain_mm`, `wind_kmh`, `gust_kmh`, `wind_direction`, `agreement`.
+
+```bash
+curl -H "Authorization: Bearer wefo_…" "https://wefo.example/api/v1/forecast/summary?location=Θεσσαλονίκη&days=3"
+```
+
+```json
+{"location":{"name":"Αθήνα","lat":37.984,"lon":23.728,"elevation":92,"timezone":"Europe/Athens"},
+ "summary":"Αθήνα, σήμερα, βροχή, θερμοκρασία από 15 έως 18 βαθμούς Κελσίου. Πιθανότητα βροχής 100 τοις εκατό, περίπου 13 χιλιοστά. Άνεμος νότιος έως 15 χιλιόμετρα την ώρα. Τα μοντέλα συμφωνούν.",
+ "days":[{"date":"2026-11-28","weekday":"Σάββατο","conditions":"rain","conditions_el":"βροχή","temp_min_c":14.7,"temp_max_c":18.2,"rain_probability_pct":98,"rain_mm":13.1,"wind_kmh":15,"gust_kmh":29,"wind_direction":"S","agreement":"high"}],
+ "generated":"2026-11-28T20:22:44+00:00","ensemble":true,"ensemble_systems":5}
+```
+
+### Web server
+
+Apache: `api/v1/.htaccess` rewrites `/api/v1/<path>` to `api/v1/index.php` and passes the `Authorization` header to PHP (needs `mod_rewrite` and `AllowOverride All`, as Laragon has). Without rewriting, `/api/v1/index.php/forecast/summary` also works. Nginx (inside the `server` block above):
+
+```nginx
+location /api/v1/ {
+    try_files $uri /api/v1/index.php$is_args$args;
+}
+```
+
+PHP-FPM passes `Authorization` on its own. Use HTTPS (or a trusted local network): the token travels in a header.
+
+### Home Assistant
+
+`secrets.yaml`:
+
+```yaml
+wefo_auth: "Bearer wefo_…"
+```
+
+`configuration.yaml`:
+
+```yaml
+rest_command:
+  wefo_summary:
+    url: "https://wefo.example/api/v1/forecast/summary?location={{ location | default('') | urlencode }}&days={{ days | default(1) }}"
+    method: GET
+    headers:
+      Authorization: !secret wefo_auth
+    timeout: 40
+    # verify_ssl: false   # only for a self-signed local certificate
+
+intent_script:
+  WefoForecast:
+    action:
+      - action: rest_command.wefo_summary
+        data:
+          location: "{{ location | default('') }}"
+          days: "{{ days | default(1) }}"
+        response_variable: wefo
+    speech:
+      text: "{{ wefo.content.summary if wefo.status == 200 else 'Δεν μπόρεσα να βρω την πρόγνωση.' }}"
+```
+
+`custom_sentences/el/wefo.yaml`:
+
+```yaml
+language: "el"
+intents:
+  WefoForecast:
+    data:
+      - sentences:
+          - "τι καιρό θα (κάνει|έχει) [σήμερα]"
+          - "τι καιρό θα (κάνει|έχει) (στην|στο|στη|στα) {location}"
+          - "πρόγνωση [καιρού] για {days} (μέρες|ημέρες) [(στην|στο|στη|στα) {location}]"
+lists:
+  location:
+    wildcard: true
+  days:
+    range:
+      from: 1
+      to: 7
+```
+
+An empty `location` uses the default location. The first call for a new place takes a few seconds (all models are fetched); later calls come from the 30-minute cache.
 
 ## Data, privacy and external services
 

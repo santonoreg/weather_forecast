@@ -1351,6 +1351,7 @@ function updateAuthUI() {
   $('logoutBtn').hidden = !state.user;
   $('tabUsers').hidden = !state.admin;
   $('tabLog').hidden = !state.admin;
+  $('tabTokens').hidden = !state.admin;
 }
 function setUser(u) { state.user = u || null; state.admin = !!(u && u.role === 'admin'); updateAuthUI(); }
 async function loadAuth() {
@@ -1428,7 +1429,7 @@ const Account = {
   tab: 'places',
   show(tab) {
     this.tab = tab || this.tab || 'places';
-    if ((this.tab === 'users' || this.tab === 'log') && !state.admin) this.tab = 'places';
+    if ((this.tab === 'users' || this.tab === 'log' || this.tab === 'tokens') && !state.admin) this.tab = 'places';
     $('accName').textContent = state.user.name;
     $('accInfo').textContent = t(state.admin ? 'usr.role.admin' : 'usr.role.user');
     document.querySelectorAll('.acc-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === this.tab));
@@ -1438,6 +1439,7 @@ const Account = {
     if (this.tab === 'cars') accCars.load();
     if (this.tab === 'users') Users.show();
     if (this.tab === 'log') Logs.show();
+    if (this.tab === 'tokens') Tokens.show();
     if (this.tab === 'password') { $('accOld').value = ''; $('accNew').value = ''; $('accMsg').textContent = ''; $('accMsg').classList.remove('err'); }
   },
 };
@@ -1487,7 +1489,7 @@ const Users = (() => {
 })();
 /* Activity log (administrator): logins, failed logins, errors, background jobs (api/logs.php) */
 const Logs = (() => {
-  const KIND_CLS = { login: 'ok', logout: '', login_fail: 'warn', error: 'bad', job: '' };
+  const KIND_CLS = { login: 'ok', logout: '', login_fail: 'warn', error: 'bad', job: '', api: '' };
   let oldest = 0;
   async function load(more) {
     const box = $('logList');
@@ -1509,6 +1511,46 @@ const Logs = (() => {
   $('logRefresh').addEventListener('click', () => load(false));
   $('logMore').addEventListener('click', () => load(true));
   return { show: () => load(false) };
+})();
+/* REST API tokens (administrator): list, create (the token is shown once), revoke (api/tokens.php) */
+const Tokens = (() => {
+  const fmt = (s) => (s ? new Date(s * 1000).toLocaleString(dateLocale(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+  const fmtDay = (s) => (s ? new Date(s * 1000).toLocaleDateString(dateLocale(), { day: '2-digit', month: '2-digit', year: 'numeric' }) : t('tok.never'));
+  const msg = (m, err) => { $('tokMsg').textContent = m || ''; $('tokMsg').classList.toggle('err', !!err); };
+  async function load() {
+    const box = $('tokList');
+    let r;
+    try { r = await api('api/tokens.php'); } catch (e) { box.textContent = e.message; return; }
+    box.innerHTML = r.tokens.length
+      ? `<table class="users-tbl"><thead><tr><th>${esc(t('tok.name'))}</th><th>${esc(t('tok.prefix'))}</th><th>${esc(t('tok.created.col'))}</th><th>${esc(t('tok.used'))}</th><th>${esc(t('tok.expires.col'))}</th><th>${esc(t('tok.state'))}</th><th></th></tr></thead><tbody>`
+        + r.tokens.map((k) => `<tr data-id="${k.id}" class="${k.state === 'active' ? '' : 'tok-off'}"><td><b>${esc(k.name)}</b>${k.created_by ? `<br><small>${esc(k.created_by)}</small>` : ''}</td>
+          <td><code>${esc(k.prefix)}…</code></td><td>${esc(fmt(k.created))}</td><td>${esc(k.last_used ? fmt(k.last_used) : t('tok.unused'))}</td><td>${esc(fmtDay(k.expires))}</td>
+          <td><span class="tok-st tok-${k.state}">${esc(t('tok.st.' + k.state))}</span></td>
+          <td class="ut-act">${k.state === 'active' ? `<button class="btn ghost small danger" data-act="revoke" type="button">${esc(t('tok.revoke'))}</button>` : ''}</td></tr>`).join('')
+        + '</tbody></table>'
+      : `<p class="hint">${esc(t('tok.none'))}</p>`;
+  }
+  $('tokForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); msg(''); $('tokNewBox').hidden = true; $('tokNewValue').value = '';
+    try {
+      const r = await api('api/tokens.php', jsonPost({ action: 'create', name: $('tokName').value, expires: $('tokExpires').value }));
+      $('tokNewValue').value = r.token; $('tokNewBox').hidden = false; $('tokNewValue').select();
+      $('tokName').value = ''; $('tokExpires').value = ''; msg(t('tok.created')); load();
+    } catch (err) { msg(err.message, true); }
+  });
+  $('tokCopy').addEventListener('click', async () => {
+    const v = $('tokNewValue').value; if (!v) return;
+    try { await navigator.clipboard.writeText(v); msg(t('tok.copied')); } catch (e) { $('tokNewValue').select(); document.execCommand('copy'); msg(t('tok.copied')); }
+  });
+  $('tokList').addEventListener('click', async (e) => {
+    const b = e.target.closest('button[data-act="revoke"]'); if (!b) return;
+    const tr = b.closest('tr'), name = tr.querySelector('b').textContent;
+    if (!confirm(t('tok.revoke.confirm', { n: name }))) return;
+    try { await api('api/tokens.php', jsonPost({ action: 'revoke', id: +tr.dataset.id })); msg(t('tok.revoked', { n: name })); load(); }
+    catch (err) { msg(err.message, true); }
+  });
+  // the new token must not stay on the page when you leave the tab
+  return { show() { $('tokNewBox').hidden = true; $('tokNewValue').value = ''; msg(''); load(); }, load };
 })();
 const haversineKm = (la1, lo1, la2, lo2) => {
   const r = 6371, dLa = (la2 - la1) * Math.PI / 180, dLo = (lo2 - lo1) * Math.PI / 180;
@@ -1839,6 +1881,7 @@ function onLangChange() {
   if (LpMap.isOpen) LpMap.sync();
   Trip.render();
   Trip.renderModels();
+  if (!$('pane-tokens').hidden) Tokens.load();      // table headers and states in the new language
 }
 document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.lang)));
 applyStaticI18n();

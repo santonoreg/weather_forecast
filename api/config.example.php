@@ -53,6 +53,14 @@ return [
     // personal use and ask for permission for any other use (poseidon@hcmr.gr). Set false (or env WEFO_POSEIDON_ENABLED=0) to leave it out.
     'poseidon_enabled' => true,
 
+    // REST API (api/v1/, for Home Assistant): the place used when a request names none (no lat/lon and no location).
+    //   A name (a Greek city of the built-in list, in English or Greek, or any place name the geocoder knows) or "lat,lon".
+    //   Env var: WEFO_API_DEFAULT_LOCATION. Empty = Athens.
+    'api_default_location' => '',
+
+    // REST API: requests per minute allowed for one token (simple fixed window). Env var: WEFO_API_RATE_PER_MINUTE. Empty = 60.
+    'api_rate_per_minute' => 60,
+
     'admin_user' => '',
     'admin_password_hash' => '',
 

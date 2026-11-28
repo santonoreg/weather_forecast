@@ -1,13 +1,13 @@
 <?php
 // Activity log, administrators only.
-//   GET api/logs.php?group=all|login|fail|error|job&limit=200&before=<id>
+//   GET api/logs.php?group=all|login|fail|error|job|api&limit=200&before=<id>   (api = REST API calls: token id, endpoint, status; token creation / revocation)
 //     -> { rows: [{id, ts, kind, user, ip, message}], counts: {login, login_fail, error, job, ...} (last 24 h), more: bool }
 declare(strict_types=1);
 require __DIR__ . '/db.php';
 require_once __DIR__ . '/auth_lib.php';
 auth_require_admin();
 
-const LOG_GROUPS = ['all' => null, 'login' => ['login', 'logout'], 'fail' => ['login_fail'], 'error' => ['error'], 'job' => ['job']];
+const LOG_GROUPS = ['all' => null, 'login' => ['login', 'logout'], 'fail' => ['login_fail'], 'error' => ['error'], 'job' => ['job'], 'api' => ['api']];
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') json_out(['error' => 'Method not allowed'], 405);
 
 $pdo = db();

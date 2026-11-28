@@ -1,0 +1,7 @@
+# REST API v1: /api/v1/<path> -> index.php (the path is read from REQUEST_URI), and pass the Authorization header on to PHP
+# (Apache drops it under CGI / FastCGI). Nginx: see README.md, "REST API".
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L,QSA]

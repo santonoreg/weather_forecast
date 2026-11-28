@@ -149,6 +149,19 @@ function db(): PDO
         message TEXT NOT NULL
     )');
     $pdo->exec('CREATE INDEX IF NOT EXISTS app_log_ts ON app_log (ts)');
+    // REST API tokens (api/v1/, issued by an administrator in My account > API): only the SHA-256 of a token is stored, never the token
+    // itself; token_prefix = its first characters, to recognise it in the list. Times are Unix seconds; revoked_at / expires_at NULL = not set.
+    $pdo->exec('CREATE TABLE IF NOT EXISTS api_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        token_prefix TEXT NOT NULL,
+        created_by INTEGER,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        expires_at INTEGER,
+        revoked_at INTEGER
+    )');
     if (!in_array('user_id', $cols, true)) $pdo->exec('ALTER TABLE locations ADD COLUMN user_id INTEGER');
     seed_admin($pdo);
     sync_cities($pdo);
@@ -232,7 +245,7 @@ function app_config(): array
     $f = __DIR__ . '/config.php';
     $file = is_file($f) ? (require $f) : [];
     $cfg = is_array($file) ? $file : [];
-    foreach (['google_weather_api_key' => 'WEFO_GOOGLE_WEATHER_API_KEY', 'ssl_verify' => 'WEFO_SSL_VERIFY', 'poseidon_enabled' => 'WEFO_POSEIDON_ENABLED', 'admin_user' => 'WEFO_ADMIN_USER', 'admin_password_hash' => 'WEFO_ADMIN_PASSWORD_HASH', 'ors_api_key' => 'WEFO_ORS_API_KEY'] as $key => $env) {
+    foreach (['google_weather_api_key' => 'WEFO_GOOGLE_WEATHER_API_KEY', 'ssl_verify' => 'WEFO_SSL_VERIFY', 'poseidon_enabled' => 'WEFO_POSEIDON_ENABLED', 'admin_user' => 'WEFO_ADMIN_USER', 'admin_password_hash' => 'WEFO_ADMIN_PASSWORD_HASH', 'ors_api_key' => 'WEFO_ORS_API_KEY', 'api_default_location' => 'WEFO_API_DEFAULT_LOCATION', 'api_rate_per_minute' => 'WEFO_API_RATE_PER_MINUTE'] as $key => $env) {
         $v = getenv($env);
         if ($v !== false && $v !== '') $cfg[$key] = $v;
     }

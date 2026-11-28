@@ -218,6 +218,7 @@
       <button type="button" class="acc-tab" data-tab="cars" data-i18n="acc.cars.tab">Cars</button>
       <button type="button" class="acc-tab" data-tab="users" id="tabUsers" data-i18n="nav.users" hidden>Users</button>
       <button type="button" class="acc-tab" data-tab="log" id="tabLog" data-i18n="nav.log" hidden>Log</button>
+      <button type="button" class="acc-tab" data-tab="tokens" id="tabTokens" data-i18n="nav.tokens" hidden>API</button>
       <button type="button" class="acc-tab" data-tab="password" data-i18n="acc.pw.tab">Password</button>
     </div>
     <div class="acc-pane" id="pane-places">
@@ -286,6 +287,7 @@
           <option value="fail" data-i18n="log.g.fail">Failed logins</option>
           <option value="error" data-i18n="log.g.error">Errors</option>
           <option value="job" data-i18n="log.g.job">Background jobs</option>
+          <option value="api" data-i18n="log.g.api">REST API</option>
         </select>
         <button type="button" class="btn ghost small" id="logRefresh" data-i18n="log.refresh">Refresh</button>
         <span id="logCounts" class="hint"></span>
@@ -293,6 +295,23 @@
       <div id="logList"></div>
       <button type="button" class="btn ghost small" id="logMore" hidden data-i18n="log.more">Older entries</button>
       <p class="hint" data-i18n="log.hint">Logins, failed logins and server errors are kept for 90 days. A failed login shows the user name that was tried, never the password.</p>
+    </div>
+    </div>
+    <div class="acc-pane" id="pane-tokens" hidden>
+    <div class="panel users-panel">
+      <p class="hint" data-i18n="tok.hint">Tokens for the REST API (api/v1/), e.g. for Home Assistant. A token is shown only once, when it is created: copy it then. Only a fingerprint of it is stored.</p>
+      <div id="tokList"></div>
+      <h3 data-i18n="tok.new">New token</h3>
+      <form id="tokForm" class="user-form" autocomplete="off">
+        <label><span data-i18n="tok.name">Name</span><input id="tokName" type="text" maxlength="60" required data-i18n-ph="tok.name.ph" placeholder="e.g. Home Assistant"></label>
+        <label><span data-i18n="tok.expires">Expires (optional)</span><input id="tokExpires" type="date"></label>
+        <button type="submit" class="btn primary" data-i18n="tok.create">Create token</button>
+      </form>
+      <div id="tokNewBox" class="tok-new" hidden>
+        <p><b data-i18n="tok.once">Copy the token now: it will not be shown again.</b></p>
+        <div class="tok-copy"><input id="tokNewValue" type="text" readonly spellcheck="false" aria-label="Token"><button type="button" class="btn ghost small" id="tokCopy" data-i18n="tok.copy">Copy</button></div>
+      </div>
+      <p id="tokMsg" class="hint" role="status"></p>
     </div>
     </div>
     <div class="acc-pane" id="pane-password" hidden>
