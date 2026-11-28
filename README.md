@@ -700,8 +700,10 @@ intent_script:
           days: "{{ days | default(1) }}"
           start: "{{ when | default(0) }}"
         response_variable: wefo
+      - stop: ""                    # hands the answer to the speech template, as action_response
+        response_variable: wefo
     speech:
-      text: "{{ wefo.content.summary if wefo.status == 200 else 'Δεν μπόρεσα να βρω την πρόγνωση.' }}"
+      text: "{{ action_response.content.summary if action_response.status == 200 else 'Δεν μπόρεσα να βρω την πρόγνωση.' }}"
 ```
 
 `custom_sentences/el/wefo.yaml`:
@@ -736,7 +738,7 @@ lists:
       to: 7
 ```
 
-"Τι καιρό θα κάνει αύριο;" sends `start=1`, "θα βρέξει μεθαύριο στη Θεσσαλονίκη;" `start=2&location=Θεσσαλονίκη`. An empty `location` uses the default location. The first call for a new place takes a few seconds (all models are fetched); later calls come from the 30-minute cache.
+Changes to `intent_script` need a full restart of Home Assistant (a YAML reload is not enough; "Unknown intent WefoForecast" means the sentence was understood but the `intent_script` is not loaded yet). "Τι καιρό θα κάνει αύριο;" sends `start=1`, "θα βρέξει μεθαύριο στη Θεσσαλονίκη;" `start=2&location=Θεσσαλονίκη`. An empty `location` uses the default location. The first call for a new place takes a few seconds (all models are fetched); later calls come from the 30-minute cache.
 
 ## Data, privacy and external services
 
