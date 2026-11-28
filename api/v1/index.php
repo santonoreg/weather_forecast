@@ -19,7 +19,7 @@ require __DIR__ . '/../ensemble_lib.php';
 require __DIR__ . '/../weather_api_lib.php';
 
 const API_DAYS_MAX = 7;
-const API_DEFAULT_PLACE = '38.290,21.777';     // used when a request names no place and api_default_location is not set
+const API_DEFAULT_PLACE = 'Σπίτι|38.290,21.777';   // used when a request names no place and api_default_location is not set ("name|lat,lon", "lat,lon" or a place name)
 const API_NAME_KM = 2.0;                        // a default given as coordinates takes the name of a city / saved location this close
 
 header('X-Content-Type-Options: nosniff');
@@ -146,13 +146,23 @@ if ($lat !== null && $lat !== '') {
     if ($la === false || $lo === false || abs($la) > 90 || abs($lo) > 180) api_out(['error' => 'Parameters lat / lon: decimal degrees (-90..90, -180..180)'], 400);
     $place = ['name' => ($locName !== null && $locName !== '') ? $locName : null, 'lat' => (float)$la, 'lon' => (float)$lo, 'elevation' => null];
 } else {
-    $wanted = ($locName !== null && $locName !== '') ? $locName : trim((string)(app_config()['api_default_location'] ?? ''));
-    if ($wanted === '') $wanted = API_DEFAULT_PLACE;
+    $def = trim((string)(app_config()['api_default_location'] ?? ''));
+    if ($def === '') $def = API_DEFAULT_PLACE;
+    $defName = null; $defWhere = $def;                               // the default may carry its own name: "Σπίτι|38.290,21.777"
+    if (strpos($def, '|') !== false) {
+        [$defName, $defWhere] = array_map('trim', explode('|', $def, 2));
+        if ($defName === '') $defName = null;
+    }
+    $asked = ($locName !== null && $locName !== '') ? $locName : null;
+    if ($asked !== null && $defName !== null && place_key($asked) === place_key($defName)) $asked = null;   // "στο σπίτι" = the default
+    $wanted = $asked ?? $defWhere;
     if (preg_match('/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/', $wanted, $m) && abs((float)$m[1]) <= 90 && abs((float)$m[2]) <= 180) {
-        $place = ['name' => near_place_name($pdo, (float)$m[1], (float)$m[2], $creatorId), 'lat' => (float)$m[1], 'lon' => (float)$m[2], 'elevation' => null];      // a "lat,lon" default
+        $name = $asked === null ? ($defName ?? near_place_name($pdo, (float)$m[1], (float)$m[2], $creatorId)) : null;
+        $place = ['name' => $name, 'lat' => (float)$m[1], 'lon' => (float)$m[2], 'elevation' => null];      // coordinates
     } else {
         $place = find_place($pdo, $wanted, $creatorId);
         if (!$place) api_out(['error' => 'Location not found'], 404);
+        if ($asked === null && $defName !== null) $place['name'] = $defName;
     }
 }
 $plat = round($place['lat'], 3); $plon = round($place['lon'], 3);
