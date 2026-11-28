@@ -661,7 +661,7 @@ curl -H "Authorization: Bearer wefo_…" "https://wefo.example/api/v1/forecast/s
 
 ### Web server
 
-Apache: `api/v1/.htaccess` rewrites `/api/v1/<path>` to `api/v1/index.php` and passes the `Authorization` header to PHP (needs `mod_rewrite` and `AllowOverride All`, as Laragon has). Without rewriting, `/api/v1/index.php/forecast/summary` also works. Nginx (inside the `server` block above):
+Apache: `api/v1/.htaccess` rewrites `/api/v1/<path>` to `api/v1/index.php` and passes the `Authorization` header to PHP (needs `mod_rewrite` and `AllowOverride All`, as Laragon has). Without rewriting, `/api/v1/index.php/forecast/summary` also works. If `/api/v1/health` gives the server's own "404 Not Found" page while `/api/v1/index.php/health` gives `{"status":"ok"}`, the rewrite is not running: `sudo a2enmod rewrite`, `AllowOverride All` (at least `FileInfo`) for the folder, `sudo systemctl reload apache2`; or keep using the `index.php/` form. With PHP-FPM, if a correct token still gets 401 on the `index.php/` form, add `CGIPassAuth On` to the folder's `<Directory>` block. Nginx (inside the `server` block above):
 
 ```nginx
 location /api/v1/ {
