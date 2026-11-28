@@ -1,0 +1,51 @@
+ΟΔΗΓΙΕΣ ΓΙΑ ΤΟ CLAUDE CODE ΣΤΟΝ SERVER (REST API για το Home Assistant)
+
+Πλαίσιο: στον φάκελο /var/www/html/forecast τρέχει το WeFO (PHP + SQLite), σε Apache με mod_php πίσω από Cloudflare, στο
+https://apps.santono.gr/forecast/. Διάβασε το README.md, ενότητα «REST API (Home Assistant)», και τα api/v1/.htaccess,
+api/v1/index.php, tools/api-token.php.
+
+Κανόνες:
+- Το token δεν το βλέπεις ποτέ: μην τυπώσεις, μην αντιγράψεις, μην κάνεις cat/head/grep και μην καταγράψεις το περιεχόμενο των
+  αρχείων wefo-token.txt και ha-secrets.yaml. Το χρησιμοποιείς μόνο ως curl -H @<αρχείο>.
+- Ζήτα έγκριση πριν αλλάξεις οτιδήποτε στο /etc ή κάνεις reload τον Apache. Πριν από κάθε reload τρέξε apache2ctl configtest.
+
+Βήμα 1. Γιατί το σύντομο URL δίνει 404
+Το https://apps.santono.gr/forecast/api/v1/index.php/health απαντά {"status":"ok"}, αλλά το
+https://apps.santono.gr/forecast/api/v1/health δίνει 404 του Apache. Το data/.htaccess εφαρμόζεται (το data/wefo.sqlite δίνει 403).
+Έλεγξε:
+  - apache2ctl -M | grep -i rewrite
+  - τα AllowOverride, Alias και <Directory> στα /etc/apache2/apache2.conf, /etc/apache2/sites-enabled/*, /etc/apache2/conf-enabled/*
+    που αφορούν το /var/www/html ή το /var/www/html/forecast (και αν το apps.santono.gr έχει δικό του VirtualHost με άλλο DocumentRoot)
+  - sudo tail -n 20 /var/log/apache2/error.log (και το error log του VirtualHost, αν έχει δικό του) αμέσως μετά από
+    curl -s https://apps.santono.gr/forecast/api/v1/health
+Πρότεινε την ελάχιστη αλλαγή (π.χ. sudo a2enmod rewrite, ή AllowOverride FileInfo AuthConfig για το /var/www/html/forecast)
+και περίμενε έγκριση.
+
+Βήμα 2. Επιβεβαίωση μετά την αλλαγή
+  - https://apps.santono.gr/forecast/api/v1/health  -> {"status":"ok"}
+  - https://apps.santono.gr/forecast/data/wefo.sqlite -> πρέπει να μείνει 403
+
+Βήμα 3. Token χωρίς επικόλληση
+Φτιάξε νέο token με το εργαλείο (γράφει το token κατευθείαν σε αρχεία, στην οθόνη βγαίνουν μόνο τα πρώτα του γράμματα):
+  sudo -u www-data php tools/api-token.php <ο admin χρήστης μου> "home-assistant" /tmp/wefo-tok
+  sudo install -o "$USER" -m 600 /tmp/wefo-tok/wefo-token.txt "$HOME/wefo-token.txt"
+  sudo install -o "$USER" -m 600 /tmp/wefo-tok/ha-secrets.yaml "$HOME/wefo-ha-secrets.yaml"
+  sudo rm -rf /tmp/wefo-tok
+(Ρώτα με ποιο είναι το όνομα του admin χρήστη. Αν υπάρχει ήδη ~/wefo-token.txt που έφτιαξα εγώ, ρώτα με αν θα χρησιμοποιηθεί αυτό.)
+
+Βήμα 4. Δοκιμή με το token
+  curl -s -H @"$HOME/wefo-token.txt" "https://apps.santono.gr/forecast/api/v1/forecast/summary?start=1"
+  curl -s -H @"$HOME/wefo-token.txt" "https://apps.santono.gr/forecast/api/v1/forecast/summary?start=0&location=%CE%A0%CE%AC%CF%84%CF%81%CE%B1"
+(το δεύτερο είναι location=Πάτρα). Αν δεν δούλεψε το βήμα 1, χρησιμοποίησε /api/v1/index.php/forecast/summary. Δείξε μου το "summary"
+της απάντησης. 401 = λάθος ή ανακληθέν token, 429 = πολλές κλήσεις, 502 = δεν ήρθαν δεδομένα καιρού.
+
+Βήμα 5. Home Assistant
+Δώσε μου τα τελικά YAML με το URL που δούλεψε (το σύντομο /forecast/api/v1/forecast/summary αν δούλεψε το βήμα 1, αλλιώς το
+/forecast/api/v1/index.php/forecast/summary, και βάλε το άλλο σε σχόλιο):
+  - secrets.yaml: η γραμμή wefo_auth βρίσκεται έτοιμη στο ~/wefo-ha-secrets.yaml. Πες μου πώς να τη μεταφέρω στο Home Assistant
+    χωρίς επικόλληση (π.χ. scp στον φάκελο config του Home Assistant και προσθήκη στο secrets.yaml με cat >>, ή το add-on
+    File editor / Samba). Ρώτα με πού τρέχει το Home Assistant (IP, τύπος εγκατάστασης) πριν προτείνεις εντολή.
+  - configuration.yaml: rest_command.wefo_summary και intent_script.WefoForecast (όπως στο README)
+  - custom_sentences/el/wefo.yaml (όπως στο README), ώστε το Assist να απαντά σε «τι καιρό θα κάνει σήμερα / αύριο
+    [στο σπίτι / στην Πάτρα]».
+Μετά τις αλλαγές στο Home Assistant: Developer tools > YAML > έλεγχος ρυθμίσεων, και επανεκκίνηση.
