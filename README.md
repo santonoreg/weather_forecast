@@ -516,7 +516,7 @@ Other users are created in the app (*Users* page) or with `php tools/add-user.ph
 
 ## Configuration
 
-Most settings are constants in the PHP files below. One optional file, `api/config.php` (copy it from `api/config.example.php`, git-ignored) — or, if you'd rather not keep it in a file, the `WEFO_GOOGLE_WEATHER_API_KEY` environment variable — holds your own Google Maps Platform API key; see [above](#optional-google-weathernext-3-and-the-wefo-vs-ai-comparison). The REST API reads two optional keys from the same file: `api_default_location` (the place used when a request names none: a name or `"lat,lon"`, empty = Athens; env `WEFO_API_DEFAULT_LOCATION`) and `api_rate_per_minute` (requests a minute per token, default 60; env `WEFO_API_RATE_PER_MINUTE`). Everything else needs no config file at all.
+Most settings are constants in the PHP files below. One optional file, `api/config.php` (copy it from `api/config.example.php`, git-ignored) — or, if you'd rather not keep it in a file, the `WEFO_GOOGLE_WEATHER_API_KEY` environment variable — holds your own Google Maps Platform API key; see [above](#optional-google-weathernext-3-and-the-wefo-vs-ai-comparison). The REST API reads two optional keys from the same file: `api_default_location` (the place used when a request names none: a name or `"lat,lon"`, empty = 38.290, 21.777; env `WEFO_API_DEFAULT_LOCATION`) and `api_rate_per_minute` (requests a minute per token, default 60; env `WEFO_API_RATE_PER_MINUTE`). Everything else needs no config file at all.
 
 | Where | Constant | Meaning |
 |---|---|---|
@@ -632,20 +632,21 @@ An administrator issues tokens in **My account → API**: a name (e.g. "Home Ass
 | Endpoint | Auth | Answer |
 |---|---|---|
 | `GET /api/v1/health` | none | `{"status":"ok"}` |
-| `GET /api/v1/forecast?lat=&lon=&location=&days=` | token | `location {name, lat, lon, elevation, timezone}`, `days[]`, `generated`, `ensemble`, `ensemble_systems` |
-| `GET /api/v1/forecast/summary?location=&lat=&lon=&days=` | token | `summary` (Greek text for text-to-speech), `days[]` with the main numbers, `location`, `generated` |
+| `GET /api/v1/forecast?lat=&lon=&location=&days=&start=` | token | `location {name, lat, lon, elevation, timezone}`, `days[]`, `generated`, `ensemble`, `ensemble_systems` |
+| `GET /api/v1/forecast/summary?location=&lat=&lon=&days=&start=` | token | `summary` (Greek text for text-to-speech), `days[]` with the main numbers, `location`, `generated` |
 
 **Parameters**
 
 - `location`: a place name, Greek or English, accents and case ignored (up to 100 characters). It is looked up in the built-in Greek cities and the saved locations of the administrator who issued the token, then with the Open-Meteo geocoder (Greek places first). Not found: **404** `{"error":"Location not found"}`.
 - `lat` + `lon`: decimal degrees, always together. If given, they win over `location`, which then only names the place.
-- With neither, the default location is used: `api_default_location` in `api/config.php` (a name or `"lat,lon"`), otherwise Athens.
+- With neither, the default location is used: `api_default_location` in `api/config.php` (a name or `"lat,lon"`), otherwise **38.290, 21.777** (`API_DEFAULT_PLACE` in `api/v1/index.php`). A default given as coordinates is named after a built-in city or a saved location of the token's administrator within 2 km; otherwise the summary just starts with the day ("Σήμερα, …").
 - `days`: **1 to 7, default 1**. A value outside 1–7 or not a whole number is **rejected with 400** (`{"error":"Parameter days: a whole number from 1 to 7"}`), not clamped, so a wrong automation is noticed at once.
+- `start`: the first day, **0 = today (default), 1 = tomorrow**, up to 6 (days counted in the place's own time zone). `start + days` may be at most 7, otherwise 400. So "τι καιρό θα κάνει αύριο" is `start=1` (`days=1`), "τις επόμενες τρεις μέρες από αύριο" is `start=1&days=3`. Each day in the answer has `day_offset` (0 = today).
 - Other errors: 400 for bad parameters, 404 for an unknown endpoint, 405 for anything but GET, 502 when the weather data cannot be fetched.
 
-**`/forecast`, one entry of `days`:** `date`, `weekday` (Greek), `temperature {min_c, max_c, min_range_c, max_range_c}` (consensus value, then the lowest and highest model), `precipitation {probability_pct, probability_models_pct, probability_ensemble_pct, amount_mm, amount_range_mm}`, `wind {speed_kmh, gust_kmh, direction_deg, direction, direction_el, strong_wind_probability_pct, strong_gust_probability_pct}`, `conditions {code, label, models_pct}`, `agreement {level high|medium|low, condition_share_pct, temp_max_spread_c, temp_max_stddev_c, models}` and `models[]` (each model's `temp_min`, `temp_max`, `precip_mm`, `wind_kmh`, `gust_kmh`, `wind_dir_deg`, `conditions`). The numbers follow the [Methodology](#methodology): the day's rain chance is the blend of the model vote and the ensemble (rain ≥ 1 mm in the day), and the agreement level uses the same rules as the forecast table.
+**`/forecast`, one entry of `days`:** `date`, `weekday` (Greek), `day_offset`, `temperature {min_c, max_c, min_range_c, max_range_c}` (consensus value, then the lowest and highest model), `precipitation {probability_pct, probability_models_pct, probability_ensemble_pct, amount_mm, amount_range_mm}`, `wind {speed_kmh, gust_kmh, direction_deg, direction, direction_el, strong_wind_probability_pct, strong_gust_probability_pct}`, `conditions {code, label, models_pct}`, `agreement {level high|medium|low, condition_share_pct, temp_max_spread_c, temp_max_stddev_c, models}` and `models[]` (each model's `temp_min`, `temp_max`, `precip_mm`, `wind_kmh`, `gust_kmh`, `wind_dir_deg`, `conditions`). The numbers follow the [Methodology](#methodology): the day's rain chance is the blend of the model vote and the ensemble (rain ≥ 1 mm in the day), and the agreement level uses the same rules as the forecast table.
 
-**`/forecast/summary`:** a `summary` of at most about 400 characters, written to be read aloud: no emoji, symbols or brackets, units in words ("βαθμούς Κελσίου", "χιλιόμετρα την ώρα", "χιλιοστά"), rounded numbers (rain chance to 10 %, wind to 5 km/h). The first day gives conditions, temperature, rain, wind and whether the models agree; each further day gets one short sentence with its Greek day name ("Αύριο, βροχή, από 9 έως 15 βαθμούς. Δευτέρα, …"), and "αβέβαιη πρόγνωση" when the models disagree. With many days the details are dropped step by step to stay within the length. `days[]`: `date`, `weekday`, `conditions`, `conditions_el`, `temp_min_c`, `temp_max_c`, `rain_probability_pct`, `rain_mm`, `wind_kmh`, `gust_kmh`, `wind_direction`, `agreement`.
+**`/forecast/summary`:** a `summary` of at most about 400 characters, written to be read aloud: no emoji, symbols or brackets, units in words ("βαθμούς Κελσίου", "χιλιόμετρα την ώρα", "χιλιοστά"), rounded numbers (rain chance to 10 %, wind to 5 km/h). The first day gives conditions, temperature, rain, wind and whether the models agree; each further day gets one short sentence with its Greek day name ("Αύριο, βροχή, από 9 έως 15 βαθμούς. Δευτέρα, …"), and "αβέβαιη πρόγνωση" when the models disagree. With many days the details are dropped step by step to stay within the length. The first day says "σήμερα", "αύριο" or its day name, as the case may be. `days[]`: `date`, `weekday`, `day_offset`, `conditions`, `conditions_el`, `temp_min_c`, `temp_max_c`, `rain_probability_pct`, `rain_mm`, `wind_kmh`, `gust_kmh`, `wind_direction`, `agreement`.
 
 ```bash
 curl -H "Authorization: Bearer wefo_…" "https://wefo.example/api/v1/forecast/summary?location=Θεσσαλονίκη&days=3"
@@ -683,7 +684,7 @@ wefo_auth: "Bearer wefo_…"
 ```yaml
 rest_command:
   wefo_summary:
-    url: "https://wefo.example/api/v1/forecast/summary?location={{ location | default('') | urlencode }}&days={{ days | default(1) }}"
+    url: "https://wefo.example/api/v1/forecast/summary?location={{ location | default('') | urlencode }}&days={{ days | default(1) }}&start={{ start | default(0) }}"
     method: GET
     headers:
       Authorization: !secret wefo_auth
@@ -697,6 +698,7 @@ intent_script:
         data:
           location: "{{ location | default('') }}"
           days: "{{ days | default(1) }}"
+          start: "{{ when | default(0) }}"
         response_variable: wefo
     speech:
       text: "{{ wefo.content.summary if wefo.status == 200 else 'Δεν μπόρεσα να βρω την πρόγνωση.' }}"
@@ -710,10 +712,22 @@ intents:
   WefoForecast:
     data:
       - sentences:
-          - "τι καιρό θα (κάνει|έχει) [σήμερα]"
-          - "τι καιρό θα (κάνει|έχει) (στην|στο|στη|στα) {location}"
+          - "τι καιρό (θα κάνει|κάνει|θα έχει|έχει) [{when}]"
+          - "τι καιρό (θα κάνει|κάνει|θα έχει|έχει) [{when}] (στην|στο|στη|στα) {location}"
+          - "τι καιρό (θα κάνει|θα έχει) (στην|στο|στη|στα) {location} {when}"
+          - "(πώς|πως) θα είναι ο καιρός [{when}] [(στην|στο|στη|στα) {location}]"
+          - "θα βρέξει [{when}] [(στην|στο|στη|στα) {location}]"
+          - "πρόγνωση [καιρού] [{when}] [(στην|στο|στη|στα) {location}]"
           - "πρόγνωση [καιρού] για {days} (μέρες|ημέρες) [(στην|στο|στη|στα) {location}]"
 lists:
+  when:
+    values:
+      - in: "σήμερα"
+        out: 0
+      - in: "αύριο"
+        out: 1
+      - in: "μεθαύριο"
+        out: 2
   location:
     wildcard: true
   days:
@@ -722,7 +736,7 @@ lists:
       to: 7
 ```
 
-An empty `location` uses the default location. The first call for a new place takes a few seconds (all models are fetched); later calls come from the 30-minute cache.
+"Τι καιρό θα κάνει αύριο;" sends `start=1`, "θα βρέξει μεθαύριο στη Θεσσαλονίκη;" `start=2&location=Θεσσαλονίκη`. An empty `location` uses the default location. The first call for a new place takes a few seconds (all models are fetched); later calls come from the 30-minute cache.
 
 ## Data, privacy and external services
 

@@ -2,8 +2,9 @@
 // REST API v1, for Home Assistant (rest_command / RESTful sensor) and other local clients. See README.md, "REST API".
 //
 //   GET /api/v1/health                                      {"status":"ok"}  (no token)
-//   GET /api/v1/forecast?lat=&lon=&location=&days=          full daily forecast, per model, with model agreement
-//   GET /api/v1/forecast/summary?location=&lat=&lon=&days=  {"summary": Greek text for text-to-speech, "days": [...]}
+//   GET /api/v1/forecast?lat=&lon=&location=&days=&start=          full daily forecast, per model, with model agreement
+//   GET /api/v1/forecast/summary?location=&lat=&lon=&days=&start=  {"summary": Greek text for text-to-speech, "days": [...]}
+//   start: first day, 0 = today (default), 1 = tomorrow ... 6; start + days at most 7
 //
 // Authentication: "Authorization: Bearer <token>" (tokens: My account > API, administrators only). Independent of the login session:
 // this endpoint never reads or sets the session cookie. Errors are {"error": "..."} with 400 / 401 / 403 / 404 / 405 / 429 / 502.
@@ -18,7 +19,8 @@ require __DIR__ . '/../ensemble_lib.php';
 require __DIR__ . '/../weather_api_lib.php';
 
 const API_DAYS_MAX = 7;
-const API_DEFAULT_PLACE = 'Athens';
+const API_DEFAULT_PLACE = '38.290,21.777';     // used when a request names no place and api_default_location is not set
+const API_NAME_KM = 2.0;                        // a default given as coordinates takes the name of a city / saved location this close
 
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
@@ -76,7 +78,7 @@ $creatorId = (int)$auth['token']['created_by'];
 
 /* ---------- parameters ---------- */
 $q = fn(string $k) => isset($_GET[$k]) && is_string($_GET[$k]) ? trim($_GET[$k]) : null;
-foreach (['lat', 'lon', 'location', 'days'] as $k) if (isset($_GET[$k]) && !is_string($_GET[$k])) api_out(['error' => "Parameter $k: a single value"], 400);
+foreach (['lat', 'lon', 'location', 'days', 'start'] as $k) if (isset($_GET[$k]) && !is_string($_GET[$k])) api_out(['error' => "Parameter $k: a single value"], 400);
 
 // days: 1-7, default 1. Out of range or not a whole number = 400 (not clamped), so a wrong automation is noticed at once
 $days = 1;
@@ -84,6 +86,13 @@ if (($d = $q('days')) !== null && $d !== '') {
     if (!preg_match('/^\d{1,2}$/', $d) || (int)$d < 1 || (int)$d > API_DAYS_MAX) api_out(['error' => 'Parameter days: a whole number from 1 to ' . API_DAYS_MAX], 400);
     $days = (int)$d;
 }
+// start: the first day, 0 = today, 1 = tomorrow (e.g. "τι καιρό θα κάνει αύριο"); start + days may not go past the 7th day
+$start = 0;
+if (($s = $q('start')) !== null && $s !== '') {
+    if (!preg_match('/^\d$/', $s) || (int)$s > API_DAYS_MAX - 1) api_out(['error' => 'Parameter start: a whole number from 0 (today) to ' . (API_DAYS_MAX - 1)], 400);
+    $start = (int)$s;
+}
+if ($start + $days > API_DAYS_MAX) api_out(['error' => 'Parameters start + days: at most ' . API_DAYS_MAX . ' (the forecast covers the next ' . API_DAYS_MAX . ' days)'], 400);
 
 /* accent- and case-insensitive key of a place name (as norm() in js/app.js) */
 function place_key(string $s): string
@@ -114,6 +123,21 @@ function find_place(PDO $pdo, string $name, int $userId): ?array
     return ['name' => (string)$r['name'], 'lat' => (float)$r['latitude'], 'lon' => (float)$r['longitude'], 'elevation' => null];
 }
 
+/* The name of a built-in city or a saved location (of the token's administrator) within API_NAME_KM of a point, or null */
+function near_place_name(PDO $pdo, float $lat, float $lon, int $userId): ?string
+{
+    $st = $pdo->prepare("SELECT name, name_el, lat, lon FROM locations WHERE kind = 'city' OR (kind = 'saved' AND user_id = ?)");
+    $st->execute([$userId]);
+    $best = null; $bestKm = API_NAME_KM;
+    foreach ($st->fetchAll() as $r) {
+        $dLat = deg2rad((float)$r['lat'] - $lat); $dLon = deg2rad((float)$r['lon'] - $lon);
+        $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat)) * cos(deg2rad((float)$r['lat'])) * sin($dLon / 2) ** 2;
+        $km = 12742 * asin(min(1, sqrt($a)));
+        if ($km <= $bestKm) { $bestKm = $km; $best = (string)($r['name_el'] ?: $r['name']); }
+    }
+    return $best;
+}
+
 $lat = $q('lat'); $lon = $q('lon'); $locName = $q('location');
 if ($locName !== null && mb_strlen($locName) > 100) api_out(['error' => 'Parameter location: at most 100 characters'], 400);
 if (($lat !== null && $lat !== '') xor ($lon !== null && $lon !== '')) api_out(['error' => 'Parameters lat and lon go together'], 400);
@@ -125,7 +149,7 @@ if ($lat !== null && $lat !== '') {
     $wanted = ($locName !== null && $locName !== '') ? $locName : trim((string)(app_config()['api_default_location'] ?? ''));
     if ($wanted === '') $wanted = API_DEFAULT_PLACE;
     if (preg_match('/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/', $wanted, $m) && abs((float)$m[1]) <= 90 && abs((float)$m[2]) <= 180) {
-        $place = ['name' => null, 'lat' => (float)$m[1], 'lon' => (float)$m[2], 'elevation' => null];      // a "lat,lon" default
+        $place = ['name' => near_place_name($pdo, (float)$m[1], (float)$m[2], $creatorId), 'lat' => (float)$m[1], 'lon' => (float)$m[2], 'elevation' => null];      // a "lat,lon" default
     } else {
         $place = find_place($pdo, $wanted, $creatorId);
         if (!$place) api_out(['error' => 'Location not found'], 404);
@@ -143,7 +167,7 @@ $ens = null;
 $er = ensemble_build($plat, $plon, $pel);          // optional: without it the chances are the model vote alone
 if (!isset($er['error'])) $ens = json_decode($er['body'], true) ?: null;
 
-$daily = api_daily($fc, $ens, $days);
+$daily = api_daily($fc, $ens, $days, $start);
 if (!$daily) api_out(['error' => 'Forecast data unavailable, try again later'], 502);
 $where = ['name' => $place['name'], 'lat' => $plat, 'lon' => $plon, 'elevation' => $pel ?? ($fc['elevation'] ?? null), 'timezone' => $fc['timezone'] ?? null];
 $meta = ['generated' => $fc['generated'] ?? null, 'ensemble' => $ens !== null, 'ensemble_systems' => $ens ? count($ens['systems'] ?? []) : 0];
@@ -157,7 +181,7 @@ api_out([
     'location' => $where,
     'summary' => tts_summary($daily, $place['name']),
     'days' => array_map(fn($d) => [
-        'date' => $d['date'], 'weekday' => $d['weekday'],
+        'date' => $d['date'], 'weekday' => $d['weekday'], 'day_offset' => $d['day_offset'],
         'conditions' => $d['conditions']['code'], 'conditions_el' => $d['conditions']['label'],
         'temp_min_c' => $d['temperature']['min_c'], 'temp_max_c' => $d['temperature']['max_c'],
         'rain_probability_pct' => $d['precipitation']['probability_pct'], 'rain_mm' => $d['precipitation']['amount_mm'],

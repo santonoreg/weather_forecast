@@ -83,15 +83,19 @@ function same_series(array $a, array $b): bool
  * Builds the daily forecast. $fc = decoded api/forecast.php JSON, $ens = decoded ensemble JSON or null.
  * Returns a list of days (see README "REST API" for the fields).
  */
-function api_daily(array $fc, ?array $ens, int $days): array
+function api_daily(array $fc, ?array $ens, int $days, int $start = 0): array
 {
     $time = $fc['time'];
     $dates = [];
     foreach ($time as $i => $t) $dates[substr($t, 0, 10)][] = $i;
+    try { $tz = new DateTimeZone((string)($fc['timezone'] ?? 'Europe/Athens')); } catch (Throwable $e) { $tz = new DateTimeZone('Europe/Athens'); }
+    $today = new DateTimeImmutable('today', $tz);
     $out = [];
     $dayNo = 0;
     foreach ($dates as $date => $idx) {
         if ($dayNo >= $days) break;
+        $offset = (int)$today->diff(new DateTimeImmutable($date, $tz))->format('%r%a');   // 0 = today, 1 = tomorrow (local time of the place)
+        if ($offset < $start) continue;
         if (count($idx) < 12) continue;                         // a fragment of a day at the end of the forecast
         $hours = array_map(fn($i) => (int)substr($time[$i], 11, 2), $idx);
         $models = [];
@@ -167,6 +171,7 @@ function api_daily(array $fc, ?array $ens, int $days): array
         $out[] = [
             'date' => $date,
             'weekday' => API_WEEKDAYS_EL[(int)gmdate('w', $ts)],
+            'day_offset' => $offset,
             'temperature' => [
                 'min_c' => api_round(api_mean($tmin)), 'max_c' => api_round(api_mean($tmax)),
                 'min_range_c' => $tmin ? [min($tmin), max($tmin)] : null, 'max_range_c' => $tmax ? [min($tmax), max($tmax)] : null,
@@ -206,8 +211,12 @@ function api_daily(array $fc, ?array $ens, int $days): array
 function tts_num(float $v): string { $r = (int)round($v); return $r < 0 ? 'μείον ' . abs($r) : (string)$r; }
 function tts_round(float $v, int $step): int { return (int)(round($v / $step) * $step); }
 
-/* "σήμερα" / "αύριο" / weekday */
-function tts_day(array $d, int $i): string { return $i === 0 ? 'σήμερα' : ($i === 1 ? 'αύριο' : $d['weekday']); }
+/* "σήμερα" / "αύριο" / weekday, from the day's distance to today ($i, its place in the list, only when that is missing) */
+function tts_day(array $d, int $i): string
+{
+    $o = $d['day_offset'] ?? $i;
+    return $o === 0 ? 'σήμερα' : ($o === 1 ? 'αύριο' : $d['weekday']);
+}
 
 function tts_rain(array $d, bool $short): string
 {
@@ -285,7 +294,7 @@ function tts_summary(array $daily, ?string $place, int $max = 400): string
     }
     // shorter: the first day compact (rain chance, wind only when strong, agreement), then the short days
     $d0 = $daily[0];
-    $head = ($place ? $place . ', σήμερα' : 'Σήμερα') . ', ' . $d0['conditions']['label'] . ', ' . tts_temps($d0, true);
+    $head = ($place ? $place . ', ' . tts_day($d0, 0) : ucfirst_el(tts_day($d0, 0))) . ', ' . $d0['conditions']['label'] . ', ' . tts_temps($d0, true);
     $r0 = tts_rain($d0, true);
     $w0 = $d0['wind']['speed_kmh'];
     $wind0 = ($w0 !== null && $w0 >= API_WIND_THR) ? 'ισχυρός άνεμος έως ' . tts_round((float)$w0, 5) . ' χιλιόμετρα την ώρα' : '';

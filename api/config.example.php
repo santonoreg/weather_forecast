@@ -55,7 +55,7 @@ return [
 
     // REST API (api/v1/, for Home Assistant): the place used when a request names none (no lat/lon and no location).
     //   A name (a Greek city of the built-in list, in English or Greek, or any place name the geocoder knows) or "lat,lon".
-    //   Env var: WEFO_API_DEFAULT_LOCATION. Empty = Athens.
+    //   Env var: WEFO_API_DEFAULT_LOCATION. Empty = 38.290,21.777 (API_DEFAULT_PLACE in api/v1/index.php).
     'api_default_location' => '',
 
     // REST API: requests per minute allowed for one token (simple fixed window). Env var: WEFO_API_RATE_PER_MINUTE. Empty = 60.
